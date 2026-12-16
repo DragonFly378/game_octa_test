@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Flappy Bird Clone</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #0f172a;
+      }
+
+      canvas {
+        display: block;
+        touch-action: none;
+      }
+    </style>
+  </head>
+  <body class="min-h-screen bg-slate-950 text-white antialiased">
+    <main class="h-screen w-screen flex items-center justify-center p-3 sm:p-6">
+      <div
+        id="game-shell"
+        class="relative rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/10 bg-slate-900"
+      >
+        <canvas id="game-canvas" aria-label="Flappy Bird game canvas"></canvas>
+
+        <div class="pointer-events-none absolute inset-0 z-20">
+          <div id="hud" class="absolute top-3 left-0 right-0 flex justify-center opacity-0 transition-opacity duration-300">
+            <div class="px-4 py-1 rounded-full bg-black/45 backdrop-blur text-2xl font-bold tracking-wide">
+              <span id="score-text">0</span>
+            </div>
+          </div>
+
+          <div
+            id="ready-overlay"
+            class="absolute inset-0 flex items-center justify-center bg-black/30 transition-opacity duration-300"
+          >
+            <div class="pointer-events-auto text-center px-6 py-7 rounded-2xl bg-slate-900/85 backdrop-blur-sm ring-1 ring-white/10 max-w-xs">
+              <h1 class="text-2xl font-extrabold mb-2">Flappy Clone</h1>
+              <p class="text-sm text-slate-300 mb-5">Tap / Click / Space / ↑ to flap</p>
+              <button
+                id="start-btn"
+                class="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] transition px-4 py-3 font-semibold text-slate-900"
+              >
+                Start Game
+              </button>
+            </div>
+          </div>
+
+          <div
+            id="gameover-overlay"
+            class="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 pointer-events-none transition-opacity duration-300 overflow-hidden"
+          >
+            <img
+              id="gameover-image"
+              src="./ciluk_ba.jpeg"
+              alt="Game over reaction"
+              class="absolute inset-0 w-full h-full object-contain p-2"
+              decoding="async"
+            />
+            <div class="pointer-events-none absolute inset-0 bg-black/45"></div>
+            <div class="relative z-10 pointer-events-auto text-center px-6 py-7 rounded-2xl bg-slate-900/90 backdrop-blur-sm ring-1 ring-white/10 w-[min(88vw,22rem)]">
+              <h2 class="text-2xl font-extrabold mb-4">Game Over</h2>
+              <div class="grid grid-cols-2 gap-3 mb-5 text-left">
+                <div class="rounded-xl bg-slate-800/80 px-4 py-3">
+                  <p class="text-xs uppercase tracking-wide text-slate-400">Score</p>
+                  <p id="final-score" class="text-2xl font-bold">0</p>
+                </div>
+                <div class="rounded-xl bg-slate-800/80 px-4 py-3">
+                  <p class="text-xs uppercase tracking-wide text-slate-400">Best</p>
+                  <p id="best-score" class="text-2xl font-bold">0</p>
+                </div>
+              </div>
+              <button
+                id="play-again-btn"
+                class="w-full rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.99] transition px-4 py-4 text-lg font-bold text-slate-900"
+              >
+                Play Again
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      (() => {
+        'use strict';
+
+        const CONFIG = {
+          WORLD: {
+            MOBILE_ASPECT: 9 / 16,
+            DESKTOP_ASPECT: 16 / 9,
+            MAX_WIDTH_RATIO: 0.92,
+            MAX_HEIGHT_RATIO: 0.9,
+            DESKTOP_BREAKPOINT: 768,
+          },
+          PHYSICS: {
+            GRAVITY: 1700,
+            FLAP_IMPULSE: -460,
+            MAX_FALL_SPEED: 900,
+            PIPE_SPEED: 180,
+            PIPE_WIDTH: 76,
+            PIPE_GAP: 330,
+            PIPE_GAP_VARIANCE: 40,
+            PIPE_SPACING: 180,
+            PIPE_COUNT: 6,
+          },
+          BIRD: {
+            X_FACTOR: 0.28,
+            SIZE: 136,
+            COLLISION_SHRINK: 0.78,
+            READY_BOB_AMPLITUDE: 7,
+            READY_BOB_SPEED: 4.2,
+            ROTATION_UP: -0.5,
+            ROTATION_DOWN: 1.2,
+          },
+          GROUND: {
+            HEIGHT: 96,
+            STRIPE: 18,
+            SCROLL_FACTOR: 1,
+          },
+          RENDER: {
+            MAX_DT: 1 / 30,
+            CLOUD_SPEED_NEAR: 18,
+            CLOUD_SPEED_FAR: 10,
+            PARTICLE_LIMIT: 120,
+          },
+          STORAGE_KEY: 'flappy_high_score_v1',
+        };
+
+        const state = {
+          mode: 'ready', // ready | playing | gameover
+          width: 360,
+          height: 640,
+          dpr: Math.max(1, Math.min(window.devicePixelRatio || 1, 3)),
+          score: 0,
+          highScore: 0,
+          bird: {
+            x: 0,
+            y: 0,
+            radius: CONFIG.BIRD.SIZE / 2,
+            vy: 0,
+            rotation: 0,
+          },
+          birdSprite: {
+            image: null,
+            loaded: false,
+            failed: false,
+          },
+          pipes: [],
+          particles: [],
+          groundOffset: 0,
+          cloudNearOffset: 0,
+          cloudFarOffset: 0,
+          time: 0,
+          lastTs: 0,
+          rafId: 0,
+          paused: false,
+          resizeTimer: 0,
+        };
+
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const shell = document.getElementById('game-shell');
+        const hud = document.getElementById('hud');
+        const scoreText = document.getElementById('score-text');
+        const readyOverlay = document.getElementById('ready-overlay');
+        const gameoverOverlay = document.getElementById('gameover-overlay');
+        const finalScore = document.getElementById('final-score');
+        const bestScore = document.getElementById('best-score');
+        const startBtn = document.getElementById('start-btn');
+        const playAgainBtn = document.getElementById('play-again-btn');
+        const gameoverImage = document.getElementById('gameover-image');
+
+        function loadHighScore() {
+          const raw = localStorage.getItem(CONFIG.STORAGE_KEY);
+          const parsed = Number(raw);
+          return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+        }
+
+        function saveHighScore(value) {
+          localStorage.setItem(CONFIG.STORAGE_KEY, String(value));
+        }
+
+        function clamp(v, min, max) {
+          return Math.max(min, Math.min(max, v));
+        }
+
+        function randomRange(min, max) {
+          return min + Math.random() * (max - min);
+        }
+
+        function roundedRectPath(context, x, y, w, h, r) {
+          const radius = Math.min(r, w / 2, h / 2);
+          context.beginPath();
+          context.moveTo(x + radius, y);
+          context.lineTo(x + w - radius, y);
+          context.quadraticCurveTo(x + w, y, x + w, y + radius);
+          context.lineTo(x + w, y + h - radius);
+          context.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+          context.lineTo(x + radius, y + h);
+          context.quadraticCurveTo(x, y + h, x, y + h - radius);
+          context.lineTo(x, y + radius);
+          context.quadraticCurveTo(x, y, x + radius, y);
+          context.closePath();
+        }
+
+        function updateOverlayVisibility() {
+          hud.classList.toggle('opacity-0', state.mode !== 'playing');
+
+          const showReady = state.mode === 'ready';
+          readyOverlay.classList.toggle('opacity-0', !showReady);
+          readyOverlay.classList.toggle('pointer-events-none', !showReady);
+
+          const showGameOver = state.mode === 'gameover';
+          gameoverOverlay.classList.toggle('opacity-0', !showGameOver);
+          gameoverOverlay.classList.toggle('pointer-events-none', !showGameOver);
+
+          scoreText.textContent = String(state.score);
+          finalScore.textContent = String(state.score);
+          bestScore.textContent = String(state.highScore);
+        }
+
+        function loadBirdSprite() {
+          const img = new Image();
+          img.decoding = 'async';
+          img.onload = () => {
+            state.birdSprite.loaded = true;
+            state.birdSprite.failed = false;
+          };
+          img.onerror = () => {
+            state.birdSprite.loaded = false;
+            state.birdSprite.failed = true;
+          };
+          img.src = './om_awi.png';
+          state.birdSprite.image = img;
+        }
+
+        function getBounds() {
+          const groundTop = state.height - CONFIG.GROUND.HEIGHT;
+          return {
+            top: 0,
+            bottom: groundTop,
+            left: 0,
+            right: state.width,
+          };
+        }
+
+        function createPipePair(x) {
+          const playableTop = 70;
+          const playableBottom = state.height - CONFIG.GROUND.HEIGHT - 70;
+          const gap = CONFIG.PHYSICS.PIPE_GAP + randomRange(-CONFIG.PHYSICS.PIPE_GAP_VARIANCE, CONFIG.PHYSICS.PIPE_GAP_VARIANCE);
+          const centerY = randomRange(playableTop + gap / 2, playableBottom - gap / 2);
+          return {
+            x,
+            w: CONFIG.PHYSICS.PIPE_WIDTH,
+            gap,
+            centerY,
+            passed: false,
+          };
+        }
+
+        function resetPipes() {
+          state.pipes.length = 0;
+          const firstX = state.width + 80;
+          for (let i = 0; i < CONFIG.PHYSICS.PIPE_COUNT; i += 1) {
+            state.pipes.push(createPipePair(firstX + i * CONFIG.PHYSICS.PIPE_SPACING));
+          }
+        }
+
+        function resetBird() {
+          state.bird.x = state.width * CONFIG.BIRD.X_FACTOR;
+          state.bird.y = state.height * 0.45;
+          state.bird.vy = 0;
+          state.bird.rotation = 0;
+        }
+
+        function resetRun(mode = 'ready') {
+          state.mode = mode;
+          state.score = 0;
+          state.particles.length = 0;
+          state.groundOffset = 0;
+          state.cloudNearOffset = 0;
+          state.cloudFarOffset = 0;
+          state.time = 0;
+          resetBird();
+          resetPipes();
+          updateOverlayVisibility();
+        }
+
+        function startGameFromReady() {
+          if (state.mode !== 'ready') return;
+          state.mode = 'playing';
+          state.bird.vy = CONFIG.PHYSICS.FLAP_IMPULSE;
+          spawnFlapParticles(state.bird.x, state.bird.y);
+          updateOverlayVisibility();
+        }
+
+        function restartGame() {
+          resetRun('playing');
+          state.bird.vy = CONFIG.PHYSICS.FLAP_IMPULSE;
+          spawnFlapParticles(state.bird.x, state.bird.y);
+          updateOverlayVisibility();
+        }
+
+        function setGameOver() {
+          if (state.mode === 'gameover') return;
+          state.mode = 'gameover';
+          spawnDeathParticles(state.bird.x, state.bird.y);
+          if (state.score > state.highScore) {
+            state.highScore = state.score;
+            saveHighScore(state.highScore);
+          }
+          updateOverlayVisibility();
+        }
+
+        function flap() {
+          if (state.mode === 'ready') {
+            startGameFromReady();
+            return;
+          }
+          if (state.mode !== 'playing') return;
+          state.bird.vy = CONFIG.PHYSICS.FLAP_IMPULSE;
+          spawnFlapParticles(state.bird.x, state.bird.y);
+        }
+
+        function addParticle(x, y, vx, vy, life, size, color) {
+          if (state.particles.length >= CONFIG.RENDER.PARTICLE_LIMIT) {
+            state.particles.shift();
+          }
+          state.particles.push({ x, y, vx, vy, life, maxLife: life, size, color });
+        }
+
+        function spawnFlapParticles(x, y) {
+          for (let i = 0; i < 7; i += 1) {
+            addParticle(
+              x - 8,
+              y + randomRange(-5, 5),
+              randomRange(-90, -20),
+              randomRange(-45, 45),
+              randomRange(0.18, 0.32),
+              randomRange(2, 4),
+              '255,255,255'
+            );
+          }
+        }
+
+        function spawnDeathParticles(x, y) {
+          for (let i = 0; i < 24; i += 1) {
+            const angle = randomRange(0, Math.PI * 2);
+            const speed = randomRange(60, 260);
+            addParticle(
+              x,
+              y,
+              Math.cos(angle) * speed,
+              Math.sin(angle) * speed,
+              randomRange(0.3, 0.6),
+              randomRange(2, 5),
+              i % 2 ? '251,191,36' : '239,68,68'
+            );
+          }
+        }
+
+        function updateParticles(dt) {
+          for (let i = state.particles.length - 1; i >= 0; i -= 1) {
+            const p = state.particles[i];
+            p.life -= dt;
+            if (p.life <= 0) {
+              state.particles.splice(i, 1);
+              continue;
+            }
+            p.vy += 300 * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+          }
+        }
+
+        function updatePipes(dt) {
+          for (const pipe of state.pipes) {
+            pipe.x -= CONFIG.PHYSICS.PIPE_SPEED * dt;
+
+            if (!pipe.passed && state.bird.x > pipe.x + pipe.w) {
+              pipe.passed = true;
+              state.score += 1;
+              scoreText.textContent = String(state.score);
+            }
+          }
+
+          const rightMostX = state.pipes.reduce((max, p) => Math.max(max, p.x), -Infinity);
+          for (const pipe of state.pipes) {
+            if (pipe.x + pipe.w < -8) {
+              pipe.x = rightMostX + CONFIG.PHYSICS.PIPE_SPACING;
+              const refreshed = createPipePair(pipe.x);
+              pipe.centerY = refreshed.centerY;
+              pipe.gap = refreshed.gap;
+              pipe.passed = false;
+            }
+          }
+        }
+
+        function checkCollision() {
+          const bounds = getBounds();
+          const birdSize = state.bird.radius * 2 * CONFIG.BIRD.COLLISION_SHRINK;
+          const birdHalf = birdSize / 2;
+          const bx = state.bird.x - birdHalf;
+          const by = state.bird.y - birdHalf;
+          const bw = birdSize;
+          const bh = birdSize;
+
+          if (by <= bounds.top || by + bh >= bounds.bottom) {
+            return true;
+          }
+
+          for (const pipe of state.pipes) {
+            const topPipe = {
+              x: pipe.x,
+              y: 0,
+              w: pipe.w,
+              h: pipe.centerY - pipe.gap / 2,
+            };
+            const bottomPipe = {
+              x: pipe.x,
+              y: pipe.centerY + pipe.gap / 2,
+              w: pipe.w,
+              h: bounds.bottom - (pipe.centerY + pipe.gap / 2),
+            };
+
+            const hitTop = bx < topPipe.x + topPipe.w && bx + bw > topPipe.x && by < topPipe.y + topPipe.h && by + bh > topPipe.y;
+            const hitBottom =
+              bx < bottomPipe.x + bottomPipe.w &&
+              bx + bw > bottomPipe.x &&
+              by < bottomPipe.y + bottomPipe.h &&
+              by + bh > bottomPipe.y;
+
+            if (hitTop || hitBottom) return true;
+          }
+
+          return false;
+        }
+
+        function updatePlaying(dt) {
+          state.bird.vy += CONFIG.PHYSICS.GRAVITY * dt;
+          state.bird.vy = Math.min(state.bird.vy, CONFIG.PHYSICS.MAX_FALL_SPEED);
+          state.bird.y += state.bird.vy * dt;
+          state.bird.rotation = clamp(state.bird.vy / 520, CONFIG.BIRD.ROTATION_UP, CONFIG.BIRD.ROTATION_DOWN);
+
+          updatePipes(dt);
+
+          state.groundOffset = (state.groundOffset + CONFIG.PHYSICS.PIPE_SPEED * CONFIG.GROUND.SCROLL_FACTOR * dt) % state.width;
+          state.cloudNearOffset = (state.cloudNearOffset + CONFIG.RENDER.CLOUD_SPEED_NEAR * dt) % (state.width * 1.4);
+          state.cloudFarOffset = (state.cloudFarOffset + CONFIG.RENDER.CLOUD_SPEED_FAR * dt) % (state.width * 1.2);
+
+          if (checkCollision()) {
+            setGameOver();
+          }
+        }
+
+        function updateReady(dt) {
+          state.bird.vy = 0;
+          state.bird.rotation = -0.1;
+          state.bird.y = state.height * 0.45 + Math.sin(state.time * CONFIG.BIRD.READY_BOB_SPEED) * CONFIG.BIRD.READY_BOB_AMPLITUDE;
+
+          state.groundOffset = (state.groundOffset + CONFIG.PHYSICS.PIPE_SPEED * 0.3 * dt) % state.width;
+          state.cloudNearOffset = (state.cloudNearOffset + CONFIG.RENDER.CLOUD_SPEED_NEAR * 0.5 * dt) % (state.width * 1.4);
+          state.cloudFarOffset = (state.cloudFarOffset + CONFIG.RENDER.CLOUD_SPEED_FAR * 0.5 * dt) % (state.width * 1.2);
+        }
+
+        function updateGameOver(dt) {
+          state.groundOffset = (state.groundOffset + CONFIG.PHYSICS.PIPE_SPEED * 0.18 * dt) % state.width;
+          state.cloudNearOffset = (state.cloudNearOffset + CONFIG.RENDER.CLOUD_SPEED_NEAR * 0.35 * dt) % (state.width * 1.4);
+          state.cloudFarOffset = (state.cloudFarOffset + CONFIG.RENDER.CLOUD_SPEED_FAR * 0.35 * dt) % (state.width * 1.2);
+        }
+
+        function update(dt) {
+          state.time += dt;
+          if (state.mode === 'playing') updatePlaying(dt);
+          else if (state.mode === 'ready') updateReady(dt);
+          else updateGameOver(dt);
+          updateParticles(dt);
+        }
+
+        function renderSky() {
+          const skyGrad = ctx.createLinearGradient(0, 0, 0, state.height);
+          skyGrad.addColorStop(0, '#60a5fa');
+          skyGrad.addColorStop(0.55, '#93c5fd');
+          skyGrad.addColorStop(1, '#bfdbfe');
+          ctx.fillStyle = skyGrad;
+          ctx.fillRect(0, 0, state.width, state.height);
+
+          // Far clouds
+          ctx.fillStyle = 'rgba(255,255,255,0.38)';
+          for (let i = 0; i < 5; i += 1) {
+            const x = ((i * 170 - state.cloudFarOffset) % (state.width * 1.2)) + 20;
+            const y = 55 + (i % 3) * 42;
+            drawCloud(x, y, 0.78);
+          }
+
+          // Near clouds
+          ctx.fillStyle = 'rgba(255,255,255,0.5)';
+          for (let i = 0; i < 4; i += 1) {
+            const x = ((i * 230 - state.cloudNearOffset) % (state.width * 1.4)) + 15;
+            const y = 130 + (i % 2) * 58;
+            drawCloud(x, y, 1);
+          }
+        }
+
+        function drawCloud(x, y, scale) {
+          ctx.beginPath();
+          ctx.arc(x, y, 17 * scale, 0, Math.PI * 2);
+          ctx.arc(x + 16 * scale, y - 8 * scale, 14 * scale, 0, Math.PI * 2);
+          ctx.arc(x + 32 * scale, y, 18 * scale, 0, Math.PI * 2);
+          ctx.arc(x + 50 * scale, y + 2 * scale, 13 * scale, 0, Math.PI * 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        function renderPipes() {
+          const groundTop = state.height - CONFIG.GROUND.HEIGHT;
+
+          for (const pipe of state.pipes) {
+            const topH = pipe.centerY - pipe.gap / 2;
+            const bottomY = pipe.centerY + pipe.gap / 2;
+            const bottomH = groundTop - bottomY;
+
+            const grad = ctx.createLinearGradient(pipe.x, 0, pipe.x + pipe.w, 0);
+            grad.addColorStop(0, '#22c55e');
+            grad.addColorStop(0.55, '#16a34a');
+            grad.addColorStop(1, '#15803d');
+            ctx.fillStyle = grad;
+
+            roundedRectPath(ctx, pipe.x, 0, pipe.w, topH, 12);
+            ctx.fill();
+            roundedRectPath(ctx, pipe.x, bottomY, pipe.w, bottomH, 12);
+            ctx.fill();
+
+            ctx.fillStyle = 'rgba(255,255,255,0.2)';
+            ctx.fillRect(pipe.x + 9, 0, 5, topH);
+            ctx.fillRect(pipe.x + 9, bottomY, 5, bottomH);
+          }
+        }
+
+        function renderGround() {
+          const groundY = state.height - CONFIG.GROUND.HEIGHT;
+          const groundGrad = ctx.createLinearGradient(0, groundY, 0, state.height);
+          groundGrad.addColorStop(0, '#a3e635');
+          groundGrad.addColorStop(1, '#4d7c0f');
+          ctx.fillStyle = groundGrad;
+          ctx.fillRect(0, groundY, state.width, CONFIG.GROUND.HEIGHT);
+
+          ctx.fillStyle = 'rgba(59,130,246,0.25)';
+          for (let x = -state.groundOffset; x < state.width + CONFIG.GROUND.STRIPE; x += CONFIG.GROUND.STRIPE) {
+            ctx.fillRect(x, groundY, CONFIG.GROUND.STRIPE * 0.45, 8);
+          }
+
+          ctx.fillStyle = 'rgba(0,0,0,0.17)';
+          for (let x = state.groundOffset * 0.6; x < state.width + 40; x += 36) {
+            ctx.fillRect((x % (state.width + 50)) - 25, groundY + 28, 22, 5);
+          }
+        }
+
+        function renderBird() {
+          const bird = state.bird;
+          ctx.save();
+          ctx.translate(bird.x, bird.y);
+          ctx.rotate(bird.rotation);
+
+          if (state.birdSprite.loaded && state.birdSprite.image) {
+            const size = bird.radius * 2.2;
+            const r = size / 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, r, 0, Math.PI * 2);
+            ctx.closePath();
+            ctx.save();
+            ctx.clip();
+            ctx.drawImage(state.birdSprite.image, -size / 2, -size / 2, size, size);
+            ctx.restore();
+
+            ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, r, 0, Math.PI * 2);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.restore();
+            return;
+          }
+
+          const bodyGrad = ctx.createLinearGradient(-16, -16, 16, 16);
+          bodyGrad.addColorStop(0, '#fde68a');
+          bodyGrad.addColorStop(1, '#f59e0b');
+          ctx.fillStyle = bodyGrad;
+          ctx.beginPath();
+          ctx.arc(0, 0, bird.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#fef3c7';
+          roundedRectPath(ctx, -8, -3, 14, 10, 5);
+          ctx.fill();
+
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.moveTo(12, -2);
+          ctx.lineTo(27, 2);
+          ctx.lineTo(12, 8);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.arc(6, -8, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(5, -9, 1.4, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        function renderParticles() {
+          for (const p of state.particles) {
+            const alpha = clamp(p.life / p.maxLife, 0, 1);
+            ctx.fillStyle = `rgba(${p.color},${alpha})`;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        function render() {
+          ctx.clearRect(0, 0, state.width, state.height);
+          renderSky();
+          renderPipes();
+          renderGround();
+          renderParticles();
+          renderBird();
+        }
+
+        function loop(ts) {
+          state.rafId = requestAnimationFrame(loop);
+
+          if (state.paused) {
+            state.lastTs = ts;
+            return;
+          }
+
+          if (!state.lastTs) {
+            state.lastTs = ts;
+          }
+          const dt = clamp((ts - state.lastTs) / 1000, 0, CONFIG.RENDER.MAX_DT);
+          state.lastTs = ts;
+
+          update(dt);
+          render();
+        }
+
+        function applyCanvasSize(cssWidth, cssHeight) {
+          state.width = Math.floor(cssWidth);
+          state.height = Math.floor(cssHeight);
+
+          shell.style.width = `${state.width}px`;
+          shell.style.height = `${state.height}px`;
+
+          state.dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
+          canvas.style.width = `${state.width}px`;
+          canvas.style.height = `${state.height}px`;
+          canvas.width = Math.floor(state.width * state.dpr);
+          canvas.height = Math.floor(state.height * state.dpr);
+          ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+          ctx.imageSmoothingEnabled = true;
+        }
+
+        function fitCanvasToViewport() {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+
+          const targetAspect = vw >= CONFIG.WORLD.DESKTOP_BREAKPOINT ? CONFIG.WORLD.DESKTOP_ASPECT : CONFIG.WORLD.MOBILE_ASPECT;
+          const maxW = Math.floor(vw * CONFIG.WORLD.MAX_WIDTH_RATIO);
+          const maxH = Math.floor(vh * CONFIG.WORLD.MAX_HEIGHT_RATIO);
+
+          let w = maxW;
+          let h = Math.floor(w / targetAspect);
+          if (h > maxH) {
+            h = maxH;
+            w = Math.floor(h * targetAspect);
+          }
+
+          w = Math.max(280, w);
+          h = Math.max(360, h);
+
+          const prevW = state.width;
+          const prevH = state.height;
+          const oldBird = { ...state.bird };
+          const oldPipes = state.pipes.map((p) => ({ ...p }));
+          const oldParticles = state.particles.map((p) => ({ ...p }));
+
+          applyCanvasSize(w, h);
+
+          // Preserve gameplay during resize by scaling positions instead of resetting.
+          if (prevW > 0 && prevH > 0) {
+            const sx = state.width / prevW;
+            const sy = state.height / prevH;
+
+            state.bird.x = oldBird.x * sx;
+            state.bird.y = oldBird.y * sy;
+            state.bird.vy = oldBird.vy * sy;
+
+            if (oldPipes.length === state.pipes.length && oldPipes.length > 0) {
+              for (let i = 0; i < state.pipes.length; i += 1) {
+                state.pipes[i].x = oldPipes[i].x * sx;
+                state.pipes[i].w = CONFIG.PHYSICS.PIPE_WIDTH;
+                state.pipes[i].gap = oldPipes[i].gap * sy;
+                state.pipes[i].centerY = oldPipes[i].centerY * sy;
+                state.pipes[i].passed = oldPipes[i].passed;
+              }
+            }
+
+            for (let i = 0; i < state.particles.length; i += 1) {
+              if (!oldParticles[i]) break;
+              state.particles[i].x = oldParticles[i].x * sx;
+              state.particles[i].y = oldParticles[i].y * sy;
+              state.particles[i].vx = oldParticles[i].vx * sx;
+              state.particles[i].vy = oldParticles[i].vy * sy;
+            }
+
+            state.groundOffset *= sx;
+            state.cloudNearOffset *= sx;
+            state.cloudFarOffset *= sx;
+          }
+        }
+
+        function debounceResize() {
+          clearTimeout(state.resizeTimer);
+          state.resizeTimer = setTimeout(() => {
+            fitCanvasToViewport();
+          }, 140);
+        }
+
+        function onPrimaryInput(e) {
+          if (e) e.preventDefault();
+          flap();
+        }
+
+        function onKeyDown(e) {
+          if (e.code === 'Space' || e.code === 'ArrowUp') {
+            e.preventDefault();
+            flap();
+          }
+        }
+
+        function onVisibilityPause() {
+          if (document.hidden) {
+            state.paused = true;
+            return;
+          }
+          state.paused = false;
+          state.lastTs = performance.now();
+        }
+
+        function onWindowBlur() {
+          state.paused = true;
+        }
+
+        function onWindowFocus() {
+          state.paused = false;
+          state.lastTs = performance.now();
+        }
+
+        function bindEvents() {
+          canvas.addEventListener('pointerdown', onPrimaryInput, { passive: false });
+          canvas.addEventListener('touchstart', onPrimaryInput, { passive: false });
+          window.addEventListener('keydown', onKeyDown, { passive: false });
+          window.addEventListener('resize', debounceResize);
+          document.addEventListener('visibilitychange', onVisibilityPause);
+          window.addEventListener('blur', onWindowBlur);
+          window.addEventListener('focus', onWindowFocus);
+
+          startBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            startGameFromReady();
+          });
+
+          playAgainBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            restartGame();
+          });
+        }
+
+        function init() {
+          state.highScore = loadHighScore();
+          loadBirdSprite();
+          if (gameoverImage) {
+            gameoverImage.onerror = () => {
+              gameoverImage.classList.add('hidden');
+            };
+          }
+          fitCanvasToViewport();
+          resetRun('ready');
+          bindEvents();
+          state.lastTs = performance.now();
+          updateOverlayVisibility();
+          state.rafId = requestAnimationFrame(loop);
+        }
+
+        init();
+      })();
+    </script>
+  </body>
+</html>
