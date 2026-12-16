@@ -13,19 +13,34 @@
         margin: 0;
         overflow: hidden;
         background: #0f172a;
+        overscroll-behavior: none;
+        -webkit-user-select: none;
+        user-select: none;
       }
 
       canvas {
         display: block;
         touch-action: none;
       }
+
+      @media (max-width: 767px) {
+        #app-root {
+          padding: 0;
+        }
+
+        #game-shell {
+          border-radius: 0;
+          box-shadow: none;
+          border: 0;
+        }
+      }
     </style>
   </head>
   <body class="min-h-screen bg-slate-950 text-white antialiased">
-    <main class="h-screen w-screen flex items-center justify-center p-3 sm:p-6">
+    <main id="app-root" class="h-screen w-screen flex items-center justify-center p-0 md:p-6">
       <div
         id="game-shell"
-        class="relative rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/10 bg-slate-900"
+        class="relative overflow-hidden bg-slate-900 rounded-none shadow-none ring-0 md:rounded-2xl md:shadow-2xl md:ring-1 md:ring-white/10"
       >
         <canvas id="game-canvas" aria-label="Flappy Bird game canvas"></canvas>
 
@@ -99,6 +114,8 @@
             MAX_WIDTH_RATIO: 0.92,
             MAX_HEIGHT_RATIO: 0.9,
             DESKTOP_BREAKPOINT: 768,
+            MIN_WIDTH: 280,
+            MIN_HEIGHT: 360,
           },
           PHYSICS: {
             GRAVITY: 1700,
@@ -678,22 +695,33 @@
         }
 
         function fitCanvasToViewport() {
-          const vw = window.innerWidth;
-          const vh = window.innerHeight;
+          const viewport = window.visualViewport;
+          const vw = Math.floor(viewport?.width || window.innerWidth);
+          const vh = Math.floor(viewport?.height || window.innerHeight);
+          const isMobile = vw < CONFIG.WORLD.DESKTOP_BREAKPOINT;
 
-          const targetAspect = vw >= CONFIG.WORLD.DESKTOP_BREAKPOINT ? CONFIG.WORLD.DESKTOP_ASPECT : CONFIG.WORLD.MOBILE_ASPECT;
+          const targetAspect = isMobile ? CONFIG.WORLD.MOBILE_ASPECT : CONFIG.WORLD.DESKTOP_ASPECT;
           const maxW = Math.floor(vw * CONFIG.WORLD.MAX_WIDTH_RATIO);
           const maxH = Math.floor(vh * CONFIG.WORLD.MAX_HEIGHT_RATIO);
 
-          let w = maxW;
-          let h = Math.floor(w / targetAspect);
-          if (h > maxH) {
-            h = maxH;
-            w = Math.floor(h * targetAspect);
+          let w;
+          let h;
+
+          if (isMobile) {
+            // Mobile fullscreen: make gameplay area fill the entire viewport.
+            w = vw;
+            h = vh;
+          } else {
+            w = maxW;
+            h = Math.floor(w / targetAspect);
+            if (h > maxH) {
+              h = maxH;
+              w = Math.floor(h * targetAspect);
+            }
           }
 
-          w = Math.max(280, w);
-          h = Math.max(360, h);
+          w = Math.max(CONFIG.WORLD.MIN_WIDTH, w);
+          h = Math.max(CONFIG.WORLD.MIN_HEIGHT, h);
 
           const prevW = state.width;
           const prevH = state.height;
@@ -774,10 +802,18 @@
         }
 
         function bindEvents() {
-          canvas.addEventListener('pointerdown', onPrimaryInput, { passive: false });
-          canvas.addEventListener('touchstart', onPrimaryInput, { passive: false });
+          if ('PointerEvent' in window) {
+            canvas.addEventListener('pointerdown', onPrimaryInput, { passive: false });
+          } else {
+            canvas.addEventListener('touchstart', onPrimaryInput, { passive: false });
+          }
+
           window.addEventListener('keydown', onKeyDown, { passive: false });
           window.addEventListener('resize', debounceResize);
+          window.addEventListener('orientationchange', debounceResize);
+          if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', debounceResize);
+          }
           document.addEventListener('visibilitychange', onVisibilityPause);
           window.addEventListener('blur', onWindowBlur);
           window.addEventListener('focus', onWindowFocus);
